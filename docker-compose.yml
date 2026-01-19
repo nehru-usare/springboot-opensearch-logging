@@ -1,0 +1,86 @@
+version: '3.8'
+
+services:
+  # 1. OpenSearch - The Log Engine
+  opensearch:
+    image: opensearchproject/opensearch:2.11.0
+    container_name: opensearch-node
+    environment:
+      - cluster.name=opensearch-cluster
+      - node.name=opensearch-node
+      - discovery.type=single-node
+      - bootstrap.memory_lock=true # Disable swapping
+      - "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" # Limit memory usage for local dev
+      - DISABLE_INSTALL_DEMO_CONFIG=true
+      - DISABLE_SECURITY_PLUGIN=true # DISABLE SECURITY FOR SIMPLICITY LOCAL DEV
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+      nofile:
+        soft: 65536
+        hard: 65536
+    ports:
+      - "9200:9200"
+      - "9600:9600"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+    networks:
+      - monitoring-net
+
+  # 2. OpenSearch Dashboards - The UI
+  opensearch-dashboards:
+    image: opensearchproject/opensearch-dashboards:2.11.0
+    container_name: opensearch-dashboards
+    ports:
+      - "5601:5601"
+    environment:
+      - 'OPENSEARCH_HOSTS=["http://opensearch-node:9200"]'
+      - "DISABLE_SECURITY_DASHBOARDS_PLUGIN=true" # DISABLE SECURITY FOR SIMPLICITY
+    networks:
+      - monitoring-net
+    depends_on:
+      - opensearch
+
+  # 3. Fluent Bit - The Log Shipper
+  fluent-bit:
+    image: fluent/fluent-bit:3.0
+    container_name: fluent-bit
+    volumes:
+      - ./config/fluent-bit/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./logs:/var/log/apps:ro # Mount the host logs folder to container
+    networks:
+      - monitoring-net
+    depends_on:
+      - opensearch
+
+  # 4. Spring Boot Backend
+  backend:
+    build: ./backend
+    container_name: backend-app
+    ports:
+        - "8080:8080"
+    environment:
+        - LOG_FILE_PATH=/app/logs/application.log
+    volumes:
+        - ./logs:/app/logs # Share logs with host and Fluent Bit
+    networks:
+        - monitoring-net
+
+  # 5. React Frontend
+  frontend:
+    build: ./frontend
+    container_name: frontend-ui
+    ports:
+      - "5173:5173"
+    networks:
+      - monitoring-net
+    depends_on:
+      - backend
+
+volumes:
+  opensearch-data:
+
+networks:
+  monitoring-net:
+    driver: bridge
